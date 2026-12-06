@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Absen Face ID Pribadi</title>
-  <script defer src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
   <style>
     body { font-family: Arial, sans-serif; max-width: 520px; margin: 24px auto; padding: 16px; background: #f5f7fb; color: #1e293b; }
     .card { background: #fff; border-radius: 12px; padding: 16px; box-shadow: 0 2px 10px rgba(0,0,0,0.06); margin-bottom: 14px; }
@@ -45,9 +45,10 @@
   </div>
 
   <script>
-    const MODEL_URL = "https://justadudewhohacks.github.io/face-api.js/models";
+    const MODEL_URL = "https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js@0.22.2/weights";
     const STORAGE_FACE_KEY = "personal_face_descriptor_v1";
     const STORAGE_URL_KEY = "personal_gas_url_v1";
+    const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbw74XmkCSYusttEpx0WHx03gtHTS1CxzQlZa_3HFQC8dMWbMzl8ec0KU8cBXVVKgph3rw/exec";
 
     const video = document.getElementById("video");
     const gasInput = document.getElementById("gasUrl");
@@ -63,10 +64,35 @@
     let labeledMatcher = null;
     let isVerified = false;
 
-    gasInput.value = localStorage.getItem(STORAGE_URL_KEY) || "https://script.google.com/macros/s/AKfycbw74XmkCSYusttEpx0WHx03gtHTS1CxzQlZa_3HFQC8dMWbMzl8ec0KU8cBXVVKgph3rw/exec";
+    gasInput.value = localStorage.getItem(STORAGE_URL_KEY) || DEFAULT_GAS_URL;
     gasInput.addEventListener("change", () => {
       localStorage.setItem(STORAGE_URL_KEY, gasInput.value.trim());
     });
+
+    function loadScript(src) {
+      return new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = src;
+        script.onload = resolve;
+        script.onerror = reject;
+        document.head.appendChild(script);
+      });
+    }
+
+    async function ensureFaceApiLoaded() {
+      if (window.faceapi) return true;
+      const fallbackCdns = [
+        "https://unpkg.com/face-api.js@0.22.2/dist/face-api.min.js",
+        "https://justadudewhohacks.github.io/face-api.js/dist/face-api.min.js"
+      ];
+      for (const src of fallbackCdns) {
+        try {
+          await loadScript(src);
+          if (window.faceapi) return true;
+        } catch (_) {}
+      }
+      return false;
+    }
 
     function loadSavedFace() {
       const raw = localStorage.getItem(STORAGE_FACE_KEY);
@@ -86,22 +112,32 @@
     }
 
     async function init() {
-      await Promise.all([
-        faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
-        faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
-        faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
-      ]);
+      try {
+        const loaded = await ensureFaceApiLoaded();
+        if (!loaded || !window.faceapi) {
+          faceStatus.textContent = "Gagal memuat pustaka face-api.js. Periksa koneksi/ad-blocker lalu tekan Ctrl+F5.";
+          return;
+        }
 
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
-      video.srcObject = stream;
+        await Promise.all([
+          faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+          faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+          faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
+        ]);
 
-      labeledMatcher = loadSavedFace();
-      btnEnroll.disabled = false;
-      faceStatus.textContent = labeledMatcher
-        ? "Kamera aktif. Arahkan wajah ke kamera untuk verifikasi..."
-        : "Belum ada wajah terdaftar. Klik 'Daftar / Perbarui Wajah Saya'.";
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
+        video.srcObject = stream;
 
-      setInterval(detectLoop, 1200);
+        labeledMatcher = loadSavedFace();
+        btnEnroll.disabled = false;
+        faceStatus.textContent = labeledMatcher
+          ? "Kamera aktif. Arahkan wajah ke kamera untuk verifikasi..."
+          : "Belum ada wajah terdaftar. Klik 'Daftar / Perbarui Wajah Saya'.";
+
+        setInterval(detectLoop, 1200);
+      } catch (err) {
+        faceStatus.textContent = "Gagal inisialisasi: " + err.message;
+      }
     }
 
     async function detectLoop() {
